@@ -4,19 +4,56 @@
   <img src="examples/usr/share/myWatchDog/logo/myWatchDog-Logo.jpeg" alt="myWatchDog logo" width="280">
 </p>
 
-myWatchDog monitors systemd services, named processes, and external check scripts on Linux. It can log and report findings through Telegram and run a configured restart command when automatic restarts are enabled for a service. Process checks include zombie and uninterruptible sleep detection and CPU-time monitoring.
+## myWatchDog – Advanced Linux Service & Process Monitor
 
-## Install
+myWatchDog is a flexible, script-based Linux watchdog for **systemd services**, **processes**, and **external check scripts**.
+
+It supports:
+
+- Automatic restarts on errors when enabled for the service and a restart command is configured.
+- Detection of zombie and D-state processes.
+- CPU freeze detection through CPU-time (jiffies) monitoring.
+- Telegram notifications, including daily, weekly, and monthly reports.
+- Individual configuration per service or process.
+- Per-service logging, with global defaults and service-specific settings.
+
+## Installation
 
 The watchdog and its installer use Bash and standard Linux utilities. Use systemd for service checks and failure handlers. Install `jq` for JSON script reports and `curl` for Telegram notifications.
 
+### Normal installation
+
+Installs myWatchDog, the example configurations, logos, and the default cron file. Existing installed files are skipped.
+
 ```bash
-make install DRY_RUN=1
 sudo make install
-make show
 ```
 
-By default, the installer skips existing files. `FORCE=1` replaces existing installed files, including `main.conf` and the cron file. To preview that operation, run `make install DRY_RUN=1 FORCE=1`.
+### Force installation
+
+Replaces existing installed files, including `main.conf` and the cron file. Preserve your local settings before using this mode.
+
+```bash
+sudo make install FORCE=1
+```
+
+### Dry run
+
+Shows the installation steps without changing files.
+
+```bash
+make install DRY_RUN=1
+```
+
+### Dry run with force
+
+Previews a forced installation.
+
+```bash
+make install DRY_RUN=1 FORCE=1
+```
+
+### Installed paths
 
 | Path | Contents |
 | --- | --- |
@@ -30,11 +67,63 @@ The default cron entries run daily at **06:00**, on Mondays at **06:01**, and on
 
 Override `BINDIR` to change the executable directory. The installer renders the resulting main script path into the installed cron file. Adjust paths in service templates and systemd examples before activating them with a custom executable directory.
 
-## Configure and test
+### Example directory structure after installation
+
+Run `make show` to inspect the installed files. It uses `tree` if available and falls back to a text listing.
+
+```text
+/etc/cron.d/
+└── mywatchdog
+/etc/myWatchDog/
+├── main.conf
+└── services/
+    ├── process-service.conf.example
+    ├── script-service.conf.example
+    ├── systemd-service.conf.example
+    ├── certtool-summary.conf.example
+    ├── dns-authority.conf.example
+    ├── dns-jobs.conf.example
+    ├── dns-maintenance.conf.example
+    ├── dnssec.conf.example
+    └── mysql.conf.example
+/usr/local/sbin/
+├── myWatchDog.sh
+├── watchdog-dns-authority
+├── watchdog-dns-jobs
+├── watchdog-dns-maintenance
+└── watchdog-dnssec
+/usr/share/myWatchDog/
+├── myWatchDog-Daily-Logo.jpeg
+├── myWatchDog-Logo.jpeg
+├── myWatchDog-Monthly-Logo.jpeg
+└── myWatchDog-Weekly-Logo.jpeg
+```
+
+## Configuration
 
 Edit `/etc/myWatchDog/main.conf` and keep Telegram credentials out of version control. To enable a check, copy the relevant `.conf.example` to a file ending in `.conf` in the same directory and adapt it to your system. For example, `dns-jobs.conf` is selected with `--service dns-jobs`.
 
 Script checks should emit a JSON object with either a string-valued `message` or string-valued entries for individual findings. A script can return exit status zero with a completed report that contains warnings or failures. A nonzero exit status is reported as an execution failure.
+
+## Notifications
+
+Telegram notifications support global defaults and per-service settings. Use `--get-chatid` or `-i` to start OTP pairing and obtain a Telegram chat ID. Use `--test-telegram` to test delivery and `--notify PREFIX MESSAGE` to send a direct message. Report modes are `daily`, `weekly`, and `monthly`.
+
+## Usage
+
+| Option | Behavior |
+| --- | --- |
+| `--test`, `-t` | Run in test mode and simulate automatic restarts. |
+| `--restart`, `-r` | Allow the configured restart in test mode. This can perform a real restart when automatic restarting is enabled. |
+| `--dry-run` | Run the checks and suppress watchdog-managed restarts and Telegram sends during checks. |
+| `--service NAME` | Select a check by the configuration basename, without `.conf`. |
+| `--mode MODE`, `-m MODE` | Select `daily`, `weekly`, or `monthly`. |
+| `--get-chatid`, `-i` | Start OTP pairing to obtain the Telegram chat ID. |
+| `--test-telegram` | Send a real Telegram test message. |
+| `--notify PREFIX MESSAGE` | Send a real direct Telegram notification. |
+| `--version` | Show version information. |
+| `--system-info` | Show system details, service configurations and cron entries. |
+| `--help`, `-h` | Show the command-line help. |
 
 ```bash
 /usr/local/sbin/myWatchDog.sh --version
@@ -45,7 +134,7 @@ Script checks should emit a JSON object with either a string-valued `message` or
 /usr/local/sbin/myWatchDog.sh -m daily --notify "myWatchDog" "Notification test"
 ```
 
-`--dry-run` still executes configured check scripts. Telegram sends and watchdog-managed restarts are suppressed. Explicit Telegram tests and direct notifications send real messages. Use `-m daily`, `-m weekly`, or `-m monthly` to select the report mode. Use `--get-chatid` to start Telegram pairing.
+`--dry-run` still executes configured check scripts. Telegram sends and watchdog-managed restarts are suppressed. Explicit Telegram tests and direct notifications send real messages.
 
 ## DNS monitoring
 
