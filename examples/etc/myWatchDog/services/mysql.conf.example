@@ -1,0 +1,12 @@
+[Process]
+name = mariadbd
+type = process
+cpu_threshold = 2
+restart_cmd = systemctl restart mariadb.service
+
+[Alert]
+enabled = true
+message_prefix = MariaDB
+
+[Logging]
+tag = mariadb-watchdog

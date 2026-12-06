@@ -1,0 +1,7 @@
+[Unit]
+Description=Telegram-Fehlermeldung für %i
+
+[Service]
+Type=oneshot
+TimeoutStartSec=45s
+ExecStart=/usr/local/sbin/myWatchDog.sh -m daily --notify DNS-Automation "Fehler in %i auf %H. Details: journalctl -u %i"

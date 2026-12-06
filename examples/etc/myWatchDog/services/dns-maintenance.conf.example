@@ -1,0 +1,11 @@
+[Service]
+name = dns-maintenance
+type = script
+script_cmd = /usr/local/sbin/watchdog-dns-maintenance
+
+[Alert]
+enabled = true
+message_prefix = DNS-Wartung
+
+[Logging]
+tag = dns-maintenance-watchdog

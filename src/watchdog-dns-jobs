@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+check_timer() {
+    local unit=$1 status next
+    if ! status=$(systemctl show "$unit" -p LoadState -p ActiveState -p NextElapseUSecRealtime); then
+        printf '❌ Timerstatus konnte nicht gelesen werden'
+        return
+    fi
+
+    next=$(sed -n 's/^NextElapseUSecRealtime=//p' <<< "$status")
+    if ! grep -Fxq 'LoadState=loaded' <<< "$status"; then
+        printf '❌ Timer nicht geladen'
+    elif ! grep -Fxq 'ActiveState=active' <<< "$status"; then
+        printf '❌ Timer nicht aktiv'
+    elif [[ -z "$next" || "$next" == n/a || "$next" == 0 ]]; then
+        printf '⚠️ Kein nächster Termin gemeldet'
+    else
+        printf '✅ Aktiv, nächster Termin %s' "$next"
+    fi
+}
+
+check_service() {
+    local unit=$1 status result finished
+    if ! status=$(systemctl show "$unit" -p LoadState -p ActiveState \
+        -p Result -p ExecMainExitTimestampMonotonic); then
+        printf '❌ Dienststatus konnte nicht gelesen werden'
+        return
+    fi
+
+    result=$(sed -n 's/^Result=//p' <<< "$status")
+    finished=$(sed -n 's/^ExecMainExitTimestampMonotonic=//p' <<< "$status")
+
+    if ! grep -Fxq 'LoadState=loaded' <<< "$status"; then
+        printf '❌ Dienst nicht geladen'
+    elif grep -Fxq 'ActiveState=activating' <<< "$status"; then
+        printf 'ℹ️ Ausführung läuft'
+    elif [[ -n "$result" && "$result" != success ]]; then
+        printf '❌ Letztes systemd-Ergebnis %s' "$result"
+    elif [[ "$result" == success && "$finished" =~ ^[1-9][0-9]*$ ]]; then
+        printf '✅ Letzte erfasste Ausführung erfolgreich'
+    else
+        printf '⚠️ systemd meldet keine abgeschlossene Ausführung'
+    fi
+}
+
+jq -cn \
+    --arg resign_timer "$(check_timer dnssec-resign.timer)" \
+    --arg resign_job "$(check_service dnssec-resign.service)" \
+    --arg acme_timer "$(check_timer dehydrated.timer)" \
+    --arg acme_job "$(check_service dehydrated.service)" \
+    '{
+      "dnssec-resign.timer": $resign_timer,
+      "dnssec-resign.service": $resign_job,
+      "dehydrated.timer": $acme_timer,
+      "dehydrated.service": $acme_job
+    }'

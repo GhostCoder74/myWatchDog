@@ -1,0 +1,11 @@
+[Service]
+name = dnssec
+type = script
+script_cmd = /usr/local/sbin/watchdog-dnssec
+
+[Alert]
+enabled = true
+message_prefix = DNSSEC
+
+[Logging]
+tag = dnssec-watchdog

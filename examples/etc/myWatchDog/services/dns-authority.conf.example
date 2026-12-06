@@ -1,0 +1,11 @@
+[Service]
+name = dns-authority
+type = script
+script_cmd = /usr/local/sbin/watchdog-dns-authority
+
+[Alert]
+enabled = true
+message_prefix = DNS-Authority
+
+[Logging]
+tag = dns-authority-watchdog

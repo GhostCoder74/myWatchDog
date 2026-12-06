@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source /usr/local/lib/bind-zone-common.sh
+
+authoritative_answer() {
+    local server=$1 zone=$2 type=$3 answer
+    answer=$(timeout 3s dig "@$server" "$zone." "$type" \
+        +norecurse +noall +comments +answer +time=2 +tries=1) || return 1
+    grep -Fq 'status: NOERROR,' <<< "$answer" || return 1
+    grep -Eq '^;; flags:.*[[:space:]]aa([[:space:]]|;)' <<< "$answer" || return 1
+    printf '%s\n' "$answer"
+}
+
+apex_records() {
+    local zone=$1 type=$2 field=$3
+    awk -v owner="$zone." -v type="$type" -v field="$field" '
+        tolower($1) == tolower(owner) && toupper($4) == type {
+            print tolower($field)
+        }
+    ' | LC_ALL=C sort -u
+}
+
+check_zone() {
+    local zone=$1 reply local_ns local_serial ns remote_ns remote_serial
+    local checked=0
+    local -a findings=() skipped=()
+
+    if ! reply=$(authoritative_answer 127.0.0.1 "$zone" NS); then
+        printf '❌ Lokaler BIND liefert keine autoritative NS-Antwort'
+        return
+    fi
+    local_ns=$(apex_records "$zone" NS 5 <<< "$reply")
+
+    if ! reply=$(authoritative_answer 127.0.0.1 "$zone" SOA); then
+        printf '❌ Lokaler BIND liefert keine autoritative SOA-Antwort'
+        return
+    fi
+    local_serial=$(apex_records "$zone" SOA 7 <<< "$reply")
+
+    if [[ -z "$local_ns" || ! "$local_serial" =~ ^[0-9]+$ ]]; then
+        printf '❌ Lokale NS-Liste oder SOA-Serial fehlt'
+        return
+    fi
+
+    while IFS= read -r ns; do
+        case "${ns%.}" in
+            ns1.my-vhost4you.de|uz5x36jqv06q5yulzwcblfzcrk1b479xdttdm1nrgfglzs57bmctl8.free.ns.buddyns.com)
+                skipped+=("${ns%.}")
+                continue
+                ;;
+        esac
+
+        checked=$((checked + 1))
+        if reply=$(authoritative_answer "$ns" "$zone" SOA); then
+            remote_serial=$(apex_records "$zone" SOA 7 <<< "$reply")
+            if [[ "$remote_serial" != "$local_serial" ]]; then
+                findings+=("${ns%.}: SOA ${remote_serial:-fehlt}, erwartet $local_serial")
+            fi
+        else
+            findings+=("${ns%.}: keine autoritative SOA-Antwort")
+            continue
+        fi
+
+        if reply=$(authoritative_answer "$ns" "$zone" NS); then
+            remote_ns=$(apex_records "$zone" NS 5 <<< "$reply")
+            if [[ "$remote_ns" != "$local_ns" ]]; then
+                findings+=("${ns%.}: NS-Liste weicht ab")
+            fi
+        else
+            findings+=("${ns%.}: keine autoritative NS-Antwort")
+        fi
+    done <<< "$local_ns"
+
+    if (( checked == 0 )); then
+        printf '⚠️ Kein Nameserver zur Prüfung übrig'
+    elif (( ${#findings[@]} > 0 )); then
+        printf '❌ Abweichung'
+        printf ' | %s' "${findings[@]}"
+    else
+        printf '✅ NS und SOA %s stimmen auf %s Nameservern überein' "$local_serial" "$checked"
+    fi
+
+    if (( ${#skipped[@]} > 0 )); then
+        printf ' | Ausgenommen: %s' "${skipped[*]}"
+    fi
+}
+
+for zone in "${DOMAINS[@]}"; do
+    status=$(check_zone "$zone")
+    jq -cn --arg zone "$zone" --arg status "$status" '{($zone): $status}'
+done | jq -se 'add | objects | select(length > 0)'

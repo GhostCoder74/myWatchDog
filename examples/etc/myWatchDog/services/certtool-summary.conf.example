@@ -1,0 +1,18 @@
+[Service]
+name = certtool-summary
+type = script
+script_cmd = /usr/local/sbin/certtool-summary -c -j -f -o msg
+script_cmd_daily = /usr/local/sbin/certtool-summary -c -j -f -o msg
+script_cmd_weekly = /usr/local/sbin/certtool-summary -c -j -f -v -o msg
+script_cmd_monthly = /usr/local/sbin/certtool-summary -c -j -f -v -o msg
+
+[Alert]
+enabled = true
+message_prefix = SSL-Check
+
+[Logging]
+tag = certtool-watchdog
+
+[Checks]
+# Optional: Schwellenwert für Resttage (nicht zwingend, certtool prüft ja)
+days_threshold = 14

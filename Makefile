@@ -16,7 +16,11 @@ APP_NAME=myWatchDog
 ETC_DIR=/etc/$(APP_NAME)
 SERVICE_DIR=$(ETC_DIR)/services
 LOGO_DIR=$(PREFIX)/share/$(APP_NAME)
-BIN=$(PREFIX)/local/bin/$(APP_NAME).sh
+BINDIR ?= $(PREFIX)/local/sbin
+BIN=$(BINDIR)/$(APP_NAME).sh
+DNS_SCRIPTS=watchdog-dns-jobs watchdog-dnssec watchdog-dns-authority watchdog-dns-maintenance
+DNS_BINS=$(addprefix $(BINDIR)/,$(DNS_SCRIPTS))
+LOGO_SRC=examples/usr/share/$(APP_NAME)/logo
 SRC=src
 CONF_SRC=examples/etc
 CRONTAB_FILE=/etc/cron.d/mywatchdog
@@ -54,7 +58,7 @@ install:
 	fi
 
 	# --- Logos ---
-	@for f in $(LOGO_DIR)/*.jepg; do \
+	@for f in $(LOGO_SRC)/*.jpeg; do \
 		dest="$(LOGO_DIR)/$$(basename $$f)"; \
 		if [ "$(DRY_RUN)" -eq 1 ]; then \
 			echo "[DRY-RUN] cp $$f $$dest"; \
@@ -83,23 +87,32 @@ install:
 		fi; \
 	done
 
-	# --- Main script ---
-	@if [ "$(DRY_RUN)" -eq 1 ]; then \
-		echo "[DRY-RUN] install -m 755 $(SRC)/$(APP_NAME).sh $(BIN)"; \
-	else \
-		if [ ! -f "$(BIN)" ] || [ "$(FORCE)" -eq 1 ]; then \
-			install -m 755 $(SRC)/$(APP_NAME).sh $(BIN); \
+	# --- Main script and DNS checks ---
+	@set -e; \
+	for script in $(APP_NAME).sh $(DNS_SCRIPTS); do \
+		if [ "$$script" = "$(APP_NAME).sh" ]; then \
+			dest="$(BIN)"; \
 		else \
-			echo "$(BIN) exists, skipping"; \
+			dest="$(BINDIR)/$$script"; \
 		fi; \
-	fi
+		if [ "$(DRY_RUN)" -eq 1 ]; then \
+			printf '[DRY-RUN] install -D -m 755 %s %s\n' "$(SRC)/$$script" "$$dest"; \
+		elif [ ! -f "$$dest" ] || [ "$(FORCE)" -eq 1 ]; then \
+			install -D -m 755 "$(SRC)/$$script" "$$dest"; \
+		else \
+			printf '%s exists, skipping\n' "$$dest"; \
+		fi; \
+	done
 
 	# --- Setup Crontab ---
 	@if [ "$(DRY_RUN)" -eq 1 ]; then \
 		echo "[DRY-RUN] install -m 644 $(CRON_FILE) $(CRONTAB_FILE)"; \
 	else \
 		if [ ! -f "$(CRONTAB_FILE)" ] || [ "$(FORCE)" -eq 1 ]; then \
-			install -m 644 $(CRON_FILE) $(CRONTAB_FILE); \
+			cron_tmp=$$(mktemp) || exit 1; \
+			trap 'rm -f -- "$$cron_tmp"' EXIT; \
+			sed 's|/usr/local/sbin/myWatchDog\.sh|$(BIN)|g' "$(CRON_FILE)" > "$$cron_tmp" && \
+			install -D -m 644 "$$cron_tmp" "$(CRONTAB_FILE)" || exit 1; \
 		else \
 			echo "$(CRONTAB_FILE) exists, skipping"; \
 		fi; \
@@ -116,11 +129,11 @@ uninstall:
 
 	# Remove files & directories
 	@if [ "$(DRY_RUN)" -eq 1 ]; then \
-		echo "[DRY-RUN] rm -f $(BIN)"; \
+		echo "[DRY-RUN] rm -f $(BIN) $(DNS_BINS)"; \
 		echo "[DRY-RUN] rm -f $(CRONTAB_FILE)"; \
 		echo "[DRY-RUN] rm -rf $(ETC_DIR)"; \
 	else \
-		rm -f $(BIN); \
+		rm -f $(BIN) $(DNS_BINS); \
 		rm -f $(CRONTAB_FILE); \
 		rm -rf $(ETC_DIR); \
 	fi

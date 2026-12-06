@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+source /usr/local/lib/bind-zone-common.sh
+
+check_mercurial() {
+    local source_rev live_rev source_changes live_changes
+
+    if ! source_rev=$(hg --cwd "$HG_DIR" log -r . -T '{node}') ||
+       ! live_rev=$(hg --cwd "$DST" log -r . -T '{node}') ||
+       ! source_changes=$(hg --cwd "$HG_DIR" status -mard) ||
+       ! live_changes=$(hg --cwd "$DST" status -mard); then
+        printf '❌ Mercurial-Status konnte nicht gelesen werden'
+        return
+    fi
+
+    if [[ "$source_rev" != "$live_rev" ]]; then
+        printf '❌ Revisionen weichen ab (%s: %.12s, %s: %.12s)' \
+            "$HG_DIR" "$source_rev" "$DST" "$live_rev"
+    else
+        printf 'Revision %.12s in beiden Arbeitskopien' "$source_rev"
+    fi
+
+    if [[ -n "$source_changes" ]]; then
+        printf ' | ⚠️ Versionierte Änderungen in %s' "$HG_DIR"
+    fi
+    if [[ -n "$live_changes" ]]; then
+        printf ' | ⚠️ Versionierte Änderungen in %s' "$DST"
+    fi
+    if [[ "$source_rev" == "$live_rev" && -z "$source_changes" && -z "$live_changes" ]]; then
+        printf ' | ✅ Beide Arbeitskopien sauber'
+    fi
+}
+
+check_acme_txt() {
+    local zone records count
+    local -a findings=()
+
+    for zone in "${DOMAINS[@]}"; do
+        if ! records=$(named-compilezone -q -f text -F text -s full -o - \
+            "$zone" "$ZONE_DIR/db.$zone"); then
+            findings+=("❌ $zone: Zonendatei nicht prüfbar")
+            continue
+        fi
+
+        count=$(awk -v owner="_acme-challenge.$zone." '
+            tolower($1) == tolower(owner) && toupper($4) == "TXT" { n++ }
+            END { print n+0 }
+        ' <<< "$records")
+        if (( count > 0 )); then
+            findings+=("⚠️ $zone: $count ACME-TXT-Eintrag/Einträge vorhanden")
+        fi
+    done
+
+    if (( ${#findings[@]} == 0 )); then
+        printf '✅ Keine ACME-TXT-Reste in den unsigned Zonendateien'
+    else
+        printf '%s\n' "${findings[@]}"
+    fi
+}
+
+check_disk() {
+    local output percent mount label
+    if ! output=$(df -P -- "$HG_DIR" "$DST" /var /run); then
+        printf '❌ Dateisystembelegung konnte nicht gelesen werden'
+        return
+    fi
+
+    while read -r percent mount; do
+        percent=${percent%\%}
+        if [[ ! "$percent" =~ ^[0-9]+$ ]]; then
+            printf '⚠️ %s: Belegung unbekannt\n' "$mount"
+            continue
+        fi
+
+        label='✅'
+        if (( percent >= 95 )); then
+            label='❌'
+        elif (( percent >= 85 )); then
+            label='⚠️'
+        fi
+        printf '%s %s: %s %% belegt\n' "$label" "$mount" "$percent"
+    done < <(awk 'NR > 1 {print $5, $6}' <<< "$output" | sort -u)
+}
+
+if { exec 9>>"$LOCK"; } && flock -s -w 5 9; then
+    hg_status=$(check_mercurial)
+    acme_status=$(check_acme_txt)
+    flock -u 9
+else
+    hg_status='⚠️ DNS-Lock nicht verfügbar, Prüfung übersprungen'
+    acme_status=$hg_status
+fi
+
+jq -cn \
+    --arg hg "$hg_status" \
+    --arg acme "$acme_status" \
+    --arg disk "$(check_disk)" \
+    '{"Mercurial": $hg, "ACME-TXT": $acme, "Speicherplatz": $disk}'

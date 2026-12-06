@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+source /usr/local/lib/bind-zone-common.sh
+
+now=$(date -u +%Y%m%d%H%M%S)
+threshold=$(date -u -d '+14 days' +%Y%m%d%H%M%S)
+
+check_zone() {
+    local zone=$1 file="$DST/zones/db.$1.signed"
+    local records expiry serial answer live_serial signature_status soa_status
+
+    if ! records=$(named-compilezone -q -f text -F text -s full -o - "$zone" "$file"); then
+        printf '❌ Signierte Zonendatei konnte nicht gelesen werden'
+        return
+    fi
+
+    if ! expiry=$(awk '
+        toupper($4) == "RRSIG" {
+            if ($9 !~ /^[0-9]+$/ || length($9) != 14) bad = 1
+            if (!min || $9 < min) min = $9
+        }
+        END {
+            if (bad || !min) exit 1
+            print min
+        }
+    ' <<< "$records"); then
+        signature_status='❌ RRSIG fehlt oder Ablaufzeit ist ungültig'
+    elif [[ "$expiry" < "$now" || "$expiry" == "$now" ]]; then
+        signature_status="❌ RRSIG abgelaufen ($expiry UTC)"
+    elif ! timeout 10s dnssec-verify -o "$zone" "$file" >/dev/null; then
+        signature_status='❌ DNSSEC-Verifikation fehlgeschlagen'
+    elif [[ "$expiry" < "$threshold" || "$expiry" == "$threshold" ]]; then
+        signature_status="⚠️ Früheste RRSIG läuft innerhalb von 14 Tagen ab ($expiry UTC)"
+    else
+        signature_status="✅ DNSSEC verifiziert, früheste RRSIG bis $expiry UTC"
+    fi
+
+    serial=$(awk 'toupper($4) == "SOA" {print $7}' <<< "$records")
+    if ! answer=$(dig @127.0.0.1 "$zone." SOA +norecurse +noall +comments +answer +time=2 +tries=1) ||
+       ! grep -Fq 'status: NOERROR,' <<< "$answer" ||
+       ! grep -Eq '^;; flags:.*[[:space:]]aa([[:space:]]|;)' <<< "$answer"; then
+        soa_status='❌ Keine erfolgreiche autoritative SOA-Antwort von lokalem BIND'
+    else
+        live_serial=$(awk -v zone="$zone." '
+            tolower($1) == tolower(zone) && toupper($4) == "SOA" {print $7}
+        ' <<< "$answer")
+        if [[ "$serial" =~ ^[0-9]+$ && "$live_serial" == "$serial" ]]; then
+            soa_status="✅ Lokaler SOA-Serial $live_serial stimmt überein"
+        else
+            soa_status="❌ SOA-Serial lokal ${live_serial:-fehlt}, Datei ${serial:-fehlt}"
+        fi
+    fi
+
+    printf '%s | %s' "$signature_status" "$soa_status"
+}
+
+for zone in "${DOMAINS[@]}"; do
+    jq -cn --arg zone "$zone" --arg status "$(check_zone "$zone")" \
+        '{($zone): $status}'
+done | jq -se 'add | objects | select(length > 0)'

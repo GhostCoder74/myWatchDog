@@ -11,7 +11,7 @@
 # Do not remove this header.
 # Header added by https://github.com/GhostCoder74/Set-Project-Headers
 # -----------------------------------------------------------------------------
-# myWatchDog Crontab Example v2025.11.18-1
+# myWatchDog Crontab Example v2026.12.06-1
 # Format:
 # ┌──────── minute (0-59)
 # │ ┌────── hour (0-23)
@@ -21,14 +21,14 @@
 # │ │ │ │ │
 # *  *  *  *  *  user  command
 
-# Interval Mode every 5 Minutes
-*/5  *  *  *  *  root /home/admin/shared/bin/myWatchDog.sh >/dev/null 2>&1
+# Optional interval mode, disabled by default
+# */5  *  *  *  *  root /usr/local/sbin/myWatchDog.sh >/dev/null 2>&1
 
 # Daily Mode, every day at 06:00
-0  6  *  *  *  root /home/admin/shared/bin/myWatchDog.sh -m daily >/dev/null 2>&1
+0  6  *  *  *  root /usr/local/sbin/myWatchDog.sh -m daily >/dev/null 2>&1
 
 # Weekly Mode, every monday at 06:01
-1  6  *  *  1  root /home/admin/shared/bin/myWatchDog.sh -m weekly >/dev/null 2>&1
+1  6  *  *  1  root /usr/local/sbin/myWatchDog.sh -m weekly >/dev/null 2>&1
 
 # Monthly mode, every 1st at 06:02
-2  6  1  *  *  root /home/admin/shared/bin/myWatchDog.sh -m monthly >/dev/null 2>&1
+2  6  1  *  *  root /usr/local/sbin/myWatchDog.sh -m monthly >/dev/null 2>&1

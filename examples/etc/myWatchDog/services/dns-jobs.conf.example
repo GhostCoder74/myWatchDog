@@ -1,0 +1,11 @@
+[Service]
+name = dns-jobs
+type = script
+script_cmd = /usr/local/sbin/watchdog-dns-jobs
+
+[Alert]
+enabled = true
+message_prefix = DNS-Automation
+
+[Logging]
+tag = dns-jobs-watchdog

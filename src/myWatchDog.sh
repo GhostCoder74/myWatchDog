@@ -1,17 +1,22 @@
 #!/bin/bash
-# -----------------------------------------------------------------------------
-# Project:        myWatchDog
-# File:           myWatchDog.sh
-# Author:         Christian Klose
-# Email:          ghostcoder@gmx.de
-# GitHub:         https://github.com/GhostCoder74/Set-Project-Headers (GhostCoder74)
-# Copyright (c) 2025 Christian Klose
-# SPDX-License-Identifier: GPL-3.0-or-later
+# --------------------------------------------------------------------
+# myWatchDog – Advanced Service & Process Monitor
+# Copyright (C) 2025 Christian Klose <ghostcoder@gmx.de>
 #
-# This file is part of myWatchDog.
-# Do not remove this header.
-# Header added by https://github.com/GhostCoder74/Set-Project-Headers
-# -----------------------------------------------------------------------------
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+# --------------------------------------------------------------------
+
 # =====================================================================
 # myWatchDog.sh – Universal Monitoring Script
 # Config: /etc/myWatchDog/main.conf
@@ -24,11 +29,24 @@
 #  -h / --help           : show help
 # =====================================================================
 
-VERSION="20251118.0.1"
+# Info Stuff
+SCRIPT_NAME="myWatchDog.sh"
+VERSION_MANUAL="v2026.12.06-1"
+EMAIL="<ghostcoder@gmx.de>"
+AUTHOR="Christian Klose"
+LICENSE="GPL-3.0-or-later"
+SPDX_ID="SPDX-License-Identifier: $LICENSE"
+YEAR_NOW="$(date +%Y)"
+((YEAR_NOW++))
+YEARS="2025-$YEAR_NOW"
+COPYRIGHT="Copyright (c) $YEARS $AUTHOR"
+
+# Config Stuff
 BASECONFIG="/etc/myWatchDog/main.conf"
 SERVICE_DIR="/etc/myWatchDog/services"
 STATE_DIR="/run/myWatchDog"
-mkdir -p "$STATE_DIR"
+umask 077
+mkdir -p "$STATE_DIR" || exit 1
 
 TEST_MODE=0
 FORCE_RESTART=0
@@ -48,6 +66,10 @@ cat <<EOF
 Usage: $0 [options]
 
 Options:
+  --dry-run               No restarts or Telegram; check scripts still execute
+  --service NAME          Select config basename (without .conf)
+  --notify PREFIX MESSAGE Send direct notification
+  --test-telegram         Send test message
   --test, -t              Test mode (no real restarts)
   --restart, -r           Force restart in test mode
   --mode, -m MODE         Mode: daily, weekly, monthly
@@ -55,12 +77,114 @@ Options:
   -h, --help              Show this help
 EOF
 }
+# ---------------------------------------------------------------------------
+# VERSION & INFO SYSTEM
+# ---------------------------------------------------------------------------
+
+# Automatische Versionserkennung
+get_version() {
+    local DATE=$(date +%Y.%m.%d)
+    local TAG=$(git describe --tags --match "v${DATE}*" --abbrev=0 2>/dev/null)
+
+    if [ -z "$TAG" ]; then
+        echo "v${DATE}-1"
+    else
+        local NR=$(echo "$TAG" | sed 's/.*-\([0-9]\+\)$/\1/')
+        NR=$((NR + 1))
+        echo "v${DATE}-${NR}"
+    fi
+}
+
+show_version() {
+    local GIT_VERSION="$(git -C "$(dirname "$(readlink -f "$0")")" rev-parse --short HEAD 2>/dev/null)"
+    local VERSION="$VERSION_MANUAL"
+
+    local BUILD_DATE="$(date -r "$0" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date '+%Y-%m-%d %H:%M:%S')"
+
+    echo ""
+    echo "────────────────────────────────────────────────────────────"
+    echo "  $SCRIPT_NAME – Version Information"
+    echo "────────────────────────────────────────────────────────────"
+    echo "SPDX-License-Identifier : $SPDX_ID"
+    echo "Program Name            : $SCRIPT_NAME"
+    echo "Version                 : $VERSION"
+    echo "Author                  : $AUTHOR"
+    echo "License                 : $LICENSE"
+    echo "Copyright               : $COPYRIGHT"
+    echo "Build Timestamp         : $BUILD_DATE"
+    echo "Git Commit              : ${GIT_VERSION:-n/a}"
+    echo "Script Path             : $(readlink -f "$0")"
+    echo "────────────────────────────────────────────────────────────"
+    echo ""
+}
+
+# JSON-Ausgabe für Version
+show_version_json() {
+    local GIT_VERSION="$(git -C "$(dirname "$(readlink -f "$0")")" rev-parse --short HEAD 2>/dev/null)"
+    local VERSION="$VERSION_MANUAL"
+    local BUILD_DATE="$(date -r "$0" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date '+%Y-%m-%d %H:%M:%S')"
+
+    cat <<EOF
+{
+  "name": "$SCRIPT_NAME",
+  "version": "$VERSION",
+  "license": "$LICENSE",
+  "spdx": "$SPDX_ID",
+  "author": "$AUTHOR $EMAIL",
+  "copyright": "$YEARS",
+  "build_timestamp": "$BUILD_DATE",
+  "git_version": "${GIT_VERSION:-n/a}",
+  "script_path": "$(readlink -f "$0")"
+}
+EOF
+}
+
+# System-Informationsanzeige
+show_info() {
+    local SERVICE_DIR="/etc/myWatchDog/services"
+    local CRON_LIST="$(grep -E 'myWatchDog\.sh' /etc/crontab)"
+
+    echo ""
+    echo "─────────────────────────────────────────────"
+    echo "  myWatchDog – System Information"
+    echo "─────────────────────────────────────────────"
+    echo "Hostname              : $(hostname)"
+    echo "OS                    : $(lsb_release -ds 2>/dev/null || echo $(uname -o))"
+    echo "Kernel                : $(uname -r)"
+    echo "Bash Version          : $BASH_VERSION"
+    echo "Script Path           : $(readlink -f "$0")"
+    echo ""
+    echo "Services Directory    : $SERVICE_DIR"
+    echo "Service Files Count   : $(ls -1 $SERVICE_DIR/*.conf 2>/dev/null | wc -l)"
+    echo "Service Files:"
+    ls -1 $SERVICE_DIR/*.conf 2>/dev/null | sed 's/^/  - /'
+    echo ""
+    echo "Cron Jobs:"
+    if [ -n "$CRON_LIST" ]; then
+        echo "$CRON_LIST"
+    else
+        echo "  (Keine Cronjobs für myWatchDog gefunden)"
+    fi
+    echo "─────────────────────────────────────────────"
+    echo ""
+}
+
 
 # ------------------------------
 # Parse args
 # ------------------------------
 while [ $# -gt 0 ]; do
     case "$1" in
+        --dry-run)
+            DRY_RUN=1; TEST_MODE=1; shift ;;
+        --service)
+            [[ $# -ge 2 ]] || exit 2
+            ONLY_SERVICE="$2"; shift 2 ;;
+        --notify)
+            [[ $# -ge 3 ]] || exit 2
+            NOTIFY_PREFIX="$2"; NOTIFY_MESSAGE="$3"; shift 3 ;;
+        --test-telegram)
+            NOTIFY_PREFIX="Telegram-Test"; NOTIFY_MESSAGE="myWatchDog Verbindungstest"; shift ;;
         --test|-t)
             TEST_MODE=1
             shift
@@ -70,7 +194,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --mode|-m)
-            if [ -n "$2" ]; then
+            if [[ ${2:-} =~ ^(daily|weekly|monthly)$ ]]; then
                 MODE="$2"
                 MODE_SUFFIX="_$MODE"
                 shift 2
@@ -87,7 +211,19 @@ while [ $# -gt 0 ]; do
             show_help
             exit 0
             ;;
-        *)
+        -v|--version)
+            show_version
+            exit 0
+            ;;
+        -j|--json)
+            show_version_json
+            exit 0
+            ;;
+        -s|--system-info)
+            show_info
+            exit 0
+            ;;
+            *)
             echo "Unknown option: $1"
             show_help
             exit 2
@@ -112,17 +248,23 @@ log() {
 send_telegram() {
     local PREFIX="$1"; shift
     local MSG="$*"
+    [[ ${ALERT_ENABLED:-true} == false ]] && return 0
+    if [[ ${DRY_RUN:-0} == 1 ]]; then
+        printf 'DRY RUN: %s: %s\n' "$PREFIX" "$MSG"
+        return 0
+    fi
     local FULLMSG="📡 <b>Watchdog: </b><code>${PREFIX}</code>$NL$NL <b>Server:</b>$NL<pre>$(hostname -f)</pre>$NL<b>$(timestamp)</b>$NL$NL${MSG}"
 
     if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
-        return 0
+        log telegram-watchdog "Telegram configuration missing"
+        return 1
     fi
 
     local json_result
-    json_result=$(curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+    json_result=$(curl -sS --connect-timeout 5 --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
         -d chat_id="${TELEGRAM_CHAT_ID}" \
-        -d text="$FULLMSG" \
-        -d parse_mode="HTML")
+        --data-urlencode text="${FULLMSG//%0A/$'\n'}" \
+        -d parse_mode="HTML") || { log telegram-watchdog "Telegram transport failed"; return 1; }
 
     # parse success or error
     # If success -> [, ok:true, result.message_id]
@@ -138,7 +280,8 @@ send_telegram() {
     if [ "${tg_result[0]}" = "true" ]; then
         log "telegram-watchdog[${PREFIX}]" "TG send ok, msg_id=${tg_result[1]}"
     else
-        log "telegram-watchdog[${PREFIX}]" "TG send failed: ${json_result}"
+        log "telegram-watchdog[${PREFIX}]" "TG send failed"
+        return 1
     fi
 }
 
@@ -160,7 +303,7 @@ get_ini_value() {
         /^\[.*\]/ { in_section=0 }
         in_section {
             k = trim($1)
-            v = trim($2)
+            v = trim(substr($0, index($0,"=")+1))
             if (k == key) {
                 print v
                 exit
@@ -181,27 +324,27 @@ get_secret() {
         chmod 600 "$SECRET_FILE"
 
         echo ""
-        echo "Please send this to the Telegram group where you added your myWatchDog bot:"
+        echo "Bitte das in der Telegram Gruppe senden, wo Sie Ihren myWatchDog Bot hinzugefügt haben:"
         echo ""
         echo "   /getchatid $OTP"
         echo ""
-	echo "The secret is valid for 2 minutes (until: $(date -d @$EXPIRE))."
-	echo -n 'When sent, please enter OK (in capital letters):'
+        echo "Das Secret ist 2 Minuten gültig (bis: $(date -d @$EXPIRE))."
+        echo -n 'Wenn gesendet, bitte GESENDET eingeben (in Großbuchstaben): '
 
         read -r USER_INPUT
 
         NOW=$(date +%s)
         if [ "$NOW" -ge "$EXPIRE" ]; then
             echo ""
-            echo "⛔ Time exceeded! Secret was only valid for 2 minutes. Generate new secret..."
+            echo "⛔ Zeit überschritten! Secret war nur 2 Minuten gültig. Erzeuge neues Secret..."
             continue    # new OTP and new timeout
         fi
 
-        if [ "$USER_INPUT" = "OK" ]; then
+        if [ "$USER_INPUT" = "GESENDET" ]; then
             get_chat_id "$OTP"
             return $?
         else
-	    echo "❌ Invalid input! Try again (new secret will be generated)."
+            echo "❌ Ungültige Eingabe! Versuche es erneut (neues Secret wird erzeugt)."
             continue    # regenerate OTP per your earlier requirement
         fi
     done
@@ -249,9 +392,18 @@ perform_cmd() {
 
     local jq_filter='if (has("message")) then .message else to_entries | map("<b>"+.key+"</b>: "+.value) | join("\n") end'
     local result
-    result="$(eval "$cmd" | jq -r "$jq_filter" 2>/dev/null || echo "no-json-output")"
+    local raw rc=0
+    [[ -n "$cmd" ]] || { log "$tag" "No script configured"; return 1; }
+    raw=$(timeout 180 bash -c "$cmd") || rc=$?
+    if ! result=$(jq -er "$jq_filter" <<< "$raw" 2>/dev/null); then
+        result="Invalid JSON from $name"; rc=1
+    fi
+    if (( rc != 0 )); then
+        send_telegram "$prefix" "❌ $name: check failed (exit $rc)"
+        return 1
+    fi
 
-    if [ "$TEST_MODE" -eq 1 ] && [ "$FORCE_RESTART" -eq 0 ]; then
+    if [[ ${DRY_RUN:-0} == 1 ]] || { [ "$TEST_MODE" -eq 1 ] && [ "$FORCE_RESTART" -eq 0 ]; }; then
         log "$tag" "$TESTMODE_STR: simulated run of $name"
         send_telegram "$prefix${MODE_SUFFIX}" "$TESTMODE_STR$NL<pre>$name simulated</pre>$NL$result"
     else
@@ -263,14 +415,22 @@ perform_cmd() {
 
 perform_restart() {
     local name="$1"; local cmd="$2"; local tag="$3"; local prefix="$4"
+    if [[ "$AUTO_RESTART" != true || -z "$cmd" ]]; then
+        send_telegram "$prefix" "❌ $name: Fehler erkannt; automatischer Neustart deaktiviert."
+        return
+    fi
 
-    if [ "$TEST_MODE" -eq 1 ] && [ "$FORCE_RESTART" -eq 0 ]; then
+    if [[ ${DRY_RUN:-0} == 1 ]] || { [ "$TEST_MODE" -eq 1 ] && [ "$FORCE_RESTART" -eq 0 ]; }; then
         log "$tag" "$TESTMODE_STR: simulated restart of $name"
         send_telegram "$prefix${MODE_SUFFIX}" "$TESTMODE_STR$NL<pre>Restart simulated: $name</pre>"
     else
         log "$tag" "restart: $cmd"
-        eval "$cmd"
-        send_telegram "$prefix${MODE_SUFFIX}" "🔁<pre>$name restarted</pre>"
+        if timeout 120 bash -c "$cmd"; then
+            send_telegram "$prefix${MODE_SUFFIX}" "🔁 Neustartbefehl für $name erfolgreich; Dienstzustand separat prüfen."
+        else
+            send_telegram "$prefix${MODE_SUFFIX}" "❌ Neustartbefehl für $name fehlgeschlagen."
+            return 1
+        fi
     fi
 }
 
@@ -290,127 +450,26 @@ check_systemd_service() {
     local PID
     PID=$(systemctl show -p MainPID "$SVC" | cut -d= -f2)
 
-    # -----------------------------------------------------
-    # 1⃣ Dienst inaktiv / dead → sofort Neustart
-    # -----------------------------------------------------
-    if [[ "$ACTIVE" != "active" && "$ACTIVE" != "activating" ]]; then
-        return 2
-    fi
-
-    # -----------------------------------------------------
-    # 2⃣ Dienst läuft, aber PID = 0 oder verschwunden
-    # -----------------------------------------------------
-    if [[ -z "$PID" || "$PID" -eq 0 ]]; then
-        return 2
-    fi
-
-    # -----------------------------------------------------
-    # 3⃣ D-State oder Zombie → Neustart
-    # -----------------------------------------------------
-    local STATE
-    STATE=$(ps -o s= -p "$PID" 2>/dev/null)
-
-    [[ "$STATE" == "D" ]] && return 2
-    [[ "$STATE" == "Z" ]] && return 2
-
-    # -----------------------------------------------------
-    # 4⃣ /proc/$PID/stat fehlt → Prozess hart abgestürzt
-    # -----------------------------------------------------
-    if [ ! -f "/proc/$PID/stat" ]; then
-        return 2
-    fi
-
-    # -----------------------------------------------------
-    # 5⃣ CPU-Jiffies (Userzeit + Kernelzeit)
-    # Freeze Detection
-    # -----------------------------------------------------
-    local STATEFILE="/var/run/myWatchDog/${SVC}.state"
-
-    CPU_TIME=$(awk '{print $14+$15}' /proc/$PID/stat)
-    LAST_CPU_TIME=$(cat "$STATEFILE.cputime" 2>/dev/null || echo 0)
-
-    # Keine Änderung → Prozess hängt
-    if [ "$CPU_TIME" -eq "$LAST_CPU_TIME" ]; then
-        if [ -f "$STATEFILE.stalled" ]; then
-            rm -f "$STATEFILE.cputime" "$STATEFILE.stalled"
-            return 2
-        else
-            echo stalled > "$STATEFILE.stalled"
-            echo "$CPU_TIME" > "$STATEFILE.cputime"
-            return 1   # Warnung, aber noch kein Neustart
-        fi
-    fi
-
-    # Fortschritt vorhanden → sauber
-    echo "$CPU_TIME" > "$STATEFILE.cputime"
-    rm -f "$STATEFILE.stalled"
-
+    [[ "$ACTIVE" == activating ]] && return 1
+    [[ "$ACTIVE" == active ]] || return 2
+    [[ "$SUB" == exited ]] && return 0
+    [[ "$PID" =~ ^[1-9][0-9]*$ ]] || return 2
+    local state
+    state=$(ps -o s= -p "$PID" 2>/dev/null) || return 2
+    [[ "$state" == Z ]] && return 2
+    [[ "$state" == D ]] && return 1
     return 0
 }
 
-# ------------------------------
-# check_process -> returns 0=OK,1=warn(stalled),2=restart needed
-# ------------------------------
 check_process() {
-    local PROC="$1"
-    local PID
-    PID=$(pgrep -f "$PROC" | head -1)
-
-    local STATEFILE="/var/run/myWatchDog/${PROC}.state"
-
-    # -----------------------------------------------------
-    # 1⃣ Prozess existiert NICHT
-    # -----------------------------------------------------
-    if [ -z "$PID" ]; then
-        return 2
-    fi
-
-    # -----------------------------------------------------
-    # 2⃣ Prozessstatus auslesen
-    # -----------------------------------------------------
-    local STATE
-    STATE=$(ps -o s= -p "$PID" 2>/dev/null)
-
-    # D-State → Prozess hängt hart
-    [[ "$STATE" == "D" ]] && return 2
-
-    # Zombie-Prozess
-    [[ "$STATE" == "Z" ]] && return 2
-
-    # -----------------------------------------------------
-    # 3⃣ /proc/$PID/stat fehlt → Prozess weg
-    # -----------------------------------------------------
-    if [ ! -f "/proc/$PID/stat" ]; then
-        return 2
-    fi
-
-    # -----------------------------------------------------
-    # 4⃣ CPU-Jiffies für Freeze-Detection
-    # -----------------------------------------------------
-    local CPU_TIME LAST_CPU_TIME
-
-    CPU_TIME=$(awk '{print $14+$15}' /proc/$PID/stat 2>/dev/null)
-    LAST_CPU_TIME=$(cat "$STATEFILE.cputime" 2>/dev/null || echo 0)
-
-    # CPU steht still → Prozess frozen
-    if [ "$CPU_TIME" -eq "$LAST_CPU_TIME" ]; then
-        if [ -f "$STATEFILE.stalled" ]; then
-            rm -f "$STATEFILE.cputime" "$STATEFILE.stalled"
-            return 2         # zweiter Freeze → Neustart
-        else
-            echo stalled > "$STATEFILE.stalled"
-            echo "$CPU_TIME" > "$STATEFILE.cputime"
-            return 1         # erster Freeze → Warnung
-        fi
-    fi
-
-    # -----------------------------------------------------
-    # 5⃣ Alles OK → Fortschritt gespeichert
-    # -----------------------------------------------------
-    echo "$CPU_TIME" > "$STATEFILE.cputime"
-    rm -f "$STATEFILE.stalled"
-
-    return 0
+    local pid state
+    while read -r pid; do
+        state=$(ps -o s= -p "$pid" 2>/dev/null) || continue
+        [[ "$state" == Z ]] && continue
+        [[ "$state" == D ]] && continue
+        return 0
+    done < <(pgrep -x -- "$1")
+    return 2
 }
 
 # ------------------------------
@@ -430,6 +489,11 @@ DBG_TG_JSON=${DBG_TG_JSON:-false}
 CPU_DEFAULT=$(get_ini_value "$BASECONFIG" "Defaults" "cpu_threshold")
 [ -z "$LOG_TAG" ] && LOG_TAG="mywatchdog"
 
+if [[ -n ${NOTIFY_PREFIX:-} ]]; then
+    send_telegram "$NOTIFY_PREFIX" "$NOTIFY_MESSAGE"
+    exit $?
+fi
+
 # If user asked for OTP flow
 if [ -n "${SECRET:-}" ]; then
     get_secret
@@ -441,6 +505,7 @@ fi
 # ------------------------------
 for CONF in "$SERVICE_DIR"/*.conf; do
     [ ! -f "$CONF" ] && continue
+    [[ -z ${ONLY_SERVICE:-} || $(basename "$CONF" .conf) == "$ONLY_SERVICE" ]] || continue
 
     # defaults (global)
     NOTIFY_SUCCESS=$(get_ini_value "$BASECONFIG" "Telegram" "notify_success")
@@ -465,8 +530,12 @@ for CONF in "$SERVICE_DIR"/*.conf; do
     SCRIPT_CMD=$(get_ini_value "$CONF" "Service" "script_cmd${MODE_SUFFIX}")
     [ -z "$SCRIPT_CMD" ] && SCRIPT_CMD=$(get_ini_value "$CONF" "Script" "script_cmd${MODE_SUFFIX}")
 
+    [ -z "$SCRIPT_CMD" ] && SCRIPT_CMD=$(get_ini_value "$CONF" "Service" "script_cmd")
     ALERT_PREFIX=$(get_ini_value "$CONF" "Alert" "message_prefix")
     ALERT_ENABLED=$(get_ini_value "$CONF" "Alert" "enabled")
+    AUTO_RESTART=$(get_ini_value "$CONF" "Service" "auto_restart")
+    [ -z "$AUTO_RESTART" ] && AUTO_RESTART=$(get_ini_value "$CONF" "Process" "auto_restart")
+    AUTO_RESTART=${AUTO_RESTART:-false}
     TAG=$(get_ini_value "$CONF" "Logging" "tag")
     [ -z "$TAG" ] && TAG="$LOG_TAG"
 
@@ -482,7 +551,7 @@ for CONF in "$SERVICE_DIR"/*.conf; do
 
     # Security: skip if no name configured
     if [ -z "$SERVICE_NAME" ] && [ -z "$PROCESS_NAME" ]; then
-        log "$TAG" "⚠ No name found in $CONF, skipped"
+        log "$TAG" "⚠ Kein Name in $CONF gefunden, übersprungen"
         continue
     fi
 
@@ -491,22 +560,21 @@ for CONF in "$SERVICE_DIR"/*.conf; do
     # ------------------------------
     if [ "$TYPE" = "systemd" ]; then
         CHECK=0
-        CHECK=$(check_systemd_service "$SERVICE_NAME")
-        CHECK=${CHECK:-0}
+        check_systemd_service "$SERVICE_NAME" || CHECK=$?
         case "$CHECK" in
             0)
-                [ "$NOTIFY_SUCCESS" = "true" ] && send_telegram "$ALERT_PREFIX" "✅ Service $SERVICE_NAME runs normal"
-                [ "$LOG_NOTIFY_SUCCESS" = "true" ] && log "$TAG" "✅ Service $SERVICE_NAME runs normal"
+                [ "$NOTIFY_SUCCESS" = "true" ] && send_telegram "$ALERT_PREFIX" "✅ Service $SERVICE_NAME läuft normal"
+                [ "$LOG_NOTIFY_SUCCESS" = "true" ] && log "$TAG" "✅ Service $SERVICE_NAME läuft normal"
                 ;;
             1)
-		log "$TAG" "⚠ $SERVICE_NAME shows no activity (temporary freeze)"
+                log "$TAG" "⚠ $SERVICE_NAME ist im Übergang oder wartet auf I/O"
                 ;;
             2)
-                log "$TAG" "❌ $SERVICE_NAME crashed/frozen – restart"
+                log "$TAG" "❌ $SERVICE_NAME Fehler erkannt"
                 perform_restart "$SERVICE_NAME" "$RESTART_CMD" "$TAG" "$ALERT_PREFIX"
                 ;;
             *)
-                log "$TAG" "❓ Unknown error: $CHECK"
+                log "$TAG" "❓ Unbekannter Fehlercode: $CHECK"
                 ;;
         esac
         # cleanup per-service statefiles: keep cputime for next run, remove stalled if OK
@@ -518,7 +586,7 @@ for CONF in "$SERVICE_DIR"/*.conf; do
     # script type
     # ------------------------------
     if [ "$TYPE" = "script" ]; then
-        log "$TAG" "$SERVICE_NAME is now running!"
+        log "$TAG" "$SERVICE_NAME wird nun ausgeführt!"
         perform_cmd "$SERVICE_NAME" "$TAG" "$ALERT_PREFIX" "$SCRIPT_CMD"
         continue
     fi
@@ -527,22 +595,22 @@ for CONF in "$SERVICE_DIR"/*.conf; do
     # process
     # ------------------------------
     if [ "$TYPE" = "process" ]; then
-        CHECK=$(check_process "$PROCESS_NAME")
-        CHECK=${CHECK:-0}
+        CHECK=0
+        check_process "$PROCESS_NAME" || CHECK=$?
         case "$CHECK" in
             0)
-                [ "$NOTIFY_SUCCESS" = "true" ] && send_telegram "$ALERT_PREFIX" "✅ Process $PROCESS_NAME runs normal"
-                [ "$LOG_NOTIFY_SUCCESS" = "true" ] && log "$TAG" "✅ Process $PROCESS_NAME runs normal"
+                [ "$NOTIFY_SUCCESS" = "true" ] && send_telegram "$ALERT_PREFIX" "✅ Prozess $PROCESS_NAME läuft normal"
+                [ "$LOG_NOTIFY_SUCCESS" = "true" ] && log "$TAG" "✅ Prozess $PROCESS_NAME läuft normal"
                 ;;
             1)
-		log "$TAG" "⚠ Process $PROCESS_NAME is not responding (no CPU progress)"
+                log "$TAG" "⚠ Prozess $PROCESS_NAME wartet auf I/O"
                 ;;
             2)
-                log "$TAG" "❌ Process $PROCESS_NAME crashed – restart"
+                log "$TAG" "❌ Prozess $PROCESS_NAME Fehler erkannt"
                 perform_restart "$PROCESS_NAME" "$RESTART_CMD" "$TAG" "$ALERT_PREFIX"
                 ;;
             *)
-                log "$TAG" "❓ Unknown error: $CHECK"
+                log "$TAG" "❓ Unbekannter Fehlercode: $CHECK"
                 ;;
         esac
         continue
