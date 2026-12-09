@@ -57,6 +57,13 @@ install:
 		fi; \
 	fi
 
+	# --- DNS configuration example ---
+	@if [ "$(DRY_RUN)" -eq 1 ]; then \
+		echo "[DRY-RUN] install -m 644 $(CONF_SRC)/$(APP_NAME)/dns.conf.example $(ETC_DIR)/"; \
+	elif [ ! -f "$(ETC_DIR)/dns.conf.example" ] || [ "$(FORCE)" -eq 1 ]; then \
+		install -m 644 "$(CONF_SRC)/$(APP_NAME)/dns.conf.example" "$(ETC_DIR)/"; \
+	fi
+
 	# --- Logos ---
 	@for f in $(LOGO_SRC)/*.jpeg; do \
 		dest="$(LOGO_DIR)/$$(basename $$f)"; \

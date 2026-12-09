@@ -1,7 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export LC_ALL=C
-source /usr/local/lib/bind-zone-common.sh
+config=${MYWATCHDOG_DNS_CONFIG:-/etc/myWatchDog/dns.conf}
+if [[ ! -r "$config" ]]; then
+    jq -cn --arg path "$config" '{message: ("❌ DNS-Konfiguration fehlt: " + $path)}'
+    exit 0
+fi
+DOMAINS=()
+DNS_DISK_PATHS=()
+source "$config"
+if (( ${#DOMAINS[@]} == 0 )); then
+    jq -cn '{message: "❌ Keine DNS-Zonen konfiguriert"}'
+    exit 0
+fi
 
 check_mercurial() {
     local source_rev live_rev source_changes live_changes
@@ -61,7 +72,7 @@ check_acme_txt() {
 
 check_disk() {
     local output percent mount label
-    if ! output=$(df -P -- "$HG_DIR" "$DST" /var /run); then
+    if ! output=$(df -P -- "$HG_DIR" "$DST" "${DNS_DISK_PATHS[@]}"); then
         printf '❌ Dateisystembelegung konnte nicht gelesen werden'
         return
     fi
@@ -82,6 +93,8 @@ check_disk() {
         printf '%s %s: %s %% belegt\n' "$label" "$mount" "$percent"
     done < <(awk 'NR > 1 {print $5, $6}' <<< "$output" | sort -u)
 }
+
+: "${HG_DIR:?HG_DIR fehlt}" "${DST:?DST fehlt}" "${ZONE_DIR:?ZONE_DIR fehlt}" "${LOCK:?LOCK fehlt}"
 
 if { exec 9>>"$LOCK"; } && flock -s -w 5 9; then
     hg_status=$(check_mercurial)

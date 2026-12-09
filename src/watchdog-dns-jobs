@@ -1,9 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+config=${MYWATCHDOG_DNS_CONFIG:-/etc/myWatchDog/dns.conf}
+if [[ ! -r "$config" ]]; then
+    jq -cn --arg path "$config" '{message: ("❌ DNS-Konfiguration fehlt: " + $path)}'
+    exit 0
+fi
+DNS_SERVICES=()
+DNS_TIMERS=()
+source "$config"
+
 check_timer() {
     local unit=$1 status next
-    if ! status=$(systemctl show "$unit" -p LoadState -p ActiveState -p NextElapseUSecRealtime); then
+    if ! status=$(systemctl show -p LoadState -p ActiveState -p NextElapseUSecRealtime -- "$unit"); then
         printf '❌ Timerstatus konnte nicht gelesen werden'
         return
     fi
@@ -22,8 +31,8 @@ check_timer() {
 
 check_service() {
     local unit=$1 status result finished
-    if ! status=$(systemctl show "$unit" -p LoadState -p ActiveState \
-        -p Result -p ExecMainExitTimestampMonotonic); then
+    if ! status=$(systemctl show -p LoadState -p ActiveState \
+        -p Result -p ExecMainExitTimestampMonotonic -- "$unit"); then
         printf '❌ Dienststatus konnte nicht gelesen werden'
         return
     fi
@@ -44,14 +53,16 @@ check_service() {
     fi
 }
 
-jq -cn \
-    --arg resign_timer "$(check_timer dnssec-resign.timer)" \
-    --arg resign_job "$(check_service dnssec-resign.service)" \
-    --arg acme_timer "$(check_timer dehydrated.timer)" \
-    --arg acme_job "$(check_service dehydrated.service)" \
-    '{
-      "dnssec-resign.timer": $resign_timer,
-      "dnssec-resign.service": $resign_job,
-      "dehydrated.timer": $acme_timer,
-      "dehydrated.service": $acme_job
-    }'
+if (( ${#DNS_SERVICES[@]} + ${#DNS_TIMERS[@]} == 0 )); then
+    jq -cn '{message: "❌ Keine DNS-Dienste oder Timer konfiguriert"}'
+    exit 0
+fi
+
+{
+    for unit in "${DNS_TIMERS[@]}"; do
+        jq -cn --arg unit "$unit" --arg status "$(check_timer "$unit")" '{($unit): $status}'
+    done
+    for unit in "${DNS_SERVICES[@]}"; do
+        jq -cn --arg unit "$unit" --arg status "$(check_service "$unit")" '{($unit): $status}'
+    done
+} | jq -s 'add'

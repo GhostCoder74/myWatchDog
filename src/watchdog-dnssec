@@ -1,13 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source /usr/local/lib/bind-zone-common.sh
+config=${MYWATCHDOG_DNS_CONFIG:-/etc/myWatchDog/dns.conf}
+if [[ ! -r "$config" ]]; then
+    jq -cn --arg path "$config" '{message: ("❌ DNS-Konfiguration fehlt: " + $path)}'
+    exit 0
+fi
+DOMAINS=()
+source "$config"
+if (( ${#DOMAINS[@]} == 0 )); then
+    jq -cn '{message: "❌ Keine DNS-Zonen konfiguriert"}'
+    exit 0
+fi
+
+: "${DNS_LOCAL_SERVER:?DNS_LOCAL_SERVER fehlt}" "${DNS_SIGNED_ZONE_DIR:?DNS_SIGNED_ZONE_DIR fehlt}"
 
 now=$(date -u +%Y%m%d%H%M%S)
 threshold=$(date -u -d '+14 days' +%Y%m%d%H%M%S)
 
 check_zone() {
-    local zone=$1 file="$DST/zones/db.$1.signed"
+    local zone=$1 file="$DNS_SIGNED_ZONE_DIR/db.$1.signed"
     local records expiry serial answer live_serial signature_status soa_status
 
     if ! records=$(named-compilezone -q -f text -F text -s full -o - "$zone" "$file"); then
@@ -37,7 +49,7 @@ check_zone() {
     fi
 
     serial=$(awk 'toupper($4) == "SOA" {print $7}' <<< "$records")
-    if ! answer=$(dig @127.0.0.1 "$zone." SOA +norecurse +noall +comments +answer +time=2 +tries=1) ||
+    if ! answer=$(dig "@$DNS_LOCAL_SERVER" "$zone." SOA +norecurse +noall +comments +answer +time=2 +tries=1) ||
        ! grep -Fq 'status: NOERROR,' <<< "$answer" ||
        ! grep -Eq '^;; flags:.*[[:space:]]aa([[:space:]]|;)' <<< "$answer"; then
         soa_status='❌ Keine erfolgreiche autoritative SOA-Antwort von lokalem BIND'

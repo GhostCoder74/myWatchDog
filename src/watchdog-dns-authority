@@ -1,6 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source /usr/local/lib/bind-zone-common.sh
+config=${MYWATCHDOG_DNS_CONFIG:-/etc/myWatchDog/dns.conf}
+if [[ ! -r "$config" ]]; then
+    jq -cn --arg path "$config" '{message: ("❌ DNS-Konfiguration fehlt: " + $path)}'
+    exit 0
+fi
+DOMAINS=()
+DNS_EXCLUDED_NAMESERVERS=()
+source "$config"
+if (( ${#DOMAINS[@]} == 0 )); then
+    jq -cn '{message: "❌ Keine DNS-Zonen konfiguriert"}'
+    exit 0
+fi
+
+: "${DNS_LOCAL_SERVER:?DNS_LOCAL_SERVER fehlt}"
+declare -A excluded_hosts=()
+for host in "${DNS_EXCLUDED_NAMESERVERS[@]}"; do
+    host=${host%.}
+    [[ -n "$host" ]] && excluded_hosts["${host,,}"]=1
+done
 
 authoritative_answer() {
     local server=$1 zone=$2 type=$3 answer
@@ -25,13 +43,13 @@ check_zone() {
     local checked=0
     local -a findings=() skipped=()
 
-    if ! reply=$(authoritative_answer 127.0.0.1 "$zone" NS); then
+    if ! reply=$(authoritative_answer "$DNS_LOCAL_SERVER" "$zone" NS); then
         printf '❌ Lokaler BIND liefert keine autoritative NS-Antwort'
         return
     fi
     local_ns=$(apex_records "$zone" NS 5 <<< "$reply")
 
-    if ! reply=$(authoritative_answer 127.0.0.1 "$zone" SOA); then
+    if ! reply=$(authoritative_answer "$DNS_LOCAL_SERVER" "$zone" SOA); then
         printf '❌ Lokaler BIND liefert keine autoritative SOA-Antwort'
         return
     fi
@@ -43,12 +61,10 @@ check_zone() {
     fi
 
     while IFS= read -r ns; do
-        case "${ns%.}" in
-            ns1.my-vhost4you.de|uz5x36jqv06q5yulzwcblfzcrk1b479xdttdm1nrgfglzs57bmctl8.free.ns.buddyns.com)
-                skipped+=("${ns%.}")
-                continue
-                ;;
-        esac
+        if [[ -v excluded_hosts["${ns%.}"] ]]; then
+            skipped+=("${ns%.}")
+            continue
+        fi
 
         checked=$((checked + 1))
         if reply=$(authoritative_answer "$ns" "$zone" SOA); then

@@ -156,7 +156,16 @@ Options:
 
 ## DNS monitoring
 
-The DNS templates come from the BIND, DNSSEC and Dehydrated setup on `vc6-24`. Review the zone list, paths, timer names and excluded nameservers before using them on another host.
+The DNS checks read host settings from `/etc/myWatchDog/dns.conf`. Copy the supplied `dns.conf.example` to that path and fill in the values for your host before enabling the checks. The file is sourced as Bash. Keep it writable only by the administrator who manages the watchdog. Use `MYWATCHDOG_DNS_CONFIG` to select another trusted configuration file.
+
+- `DOMAINS` lists the zones to check.
+- `DNS_LOCAL_SERVER` sets the address of the local authoritative DNS server.
+- `DNS_EXCLUDED_NAMESERVERS` is empty by default. List explicitly approved exclusions here. Names are matched case-insensitively with or without a trailing dot.
+- `DNS_SERVICES` and `DNS_TIMERS` select the systemd units to inspect.
+- `DNS_SIGNED_ZONE_DIR` locates signed zones for the DNSSEC check.
+- `HG_DIR`, `DST`, `ZONE_DIR`, `LOCK`, and `DNS_DISK_PATHS` configure the maintenance check. Use the same lock as the local DNS writer.
+
+For an existing setup, copy the local settings into this configuration before updating the DNS executables. You can source a trusted local DNS automation configuration from this file if it already defines the shared paths and zone list.
 
 | Template | Checks |
 | --- | --- |
@@ -165,7 +174,7 @@ The DNS templates come from the BIND, DNSSEC and Dehydrated setup on `vc6-24`. R
 | `dns-authority.conf.example` | NS records and SOA serials from the configured authoritative nameservers, compared with local BIND. Explicit exclusions are reported. This check covers the local zone's NS list. |
 | `dns-maintenance.conf.example` | Mercurial revisions and tracked changes, ACME TXT records in unsigned zone files, and filesystem usage |
 
-The DNSSEC, authority and maintenance checks source `/usr/local/lib/bind-zone-common.sh` from the external DNS automation. Their checks use BIND utilities such as `dig`, `named-compilezone` and `dnssec-verify`, plus `hg` and `flock` for the maintenance check. The checks report findings without changing zones or restarting BIND.
+The DNSSEC, authority and maintenance checks use BIND utilities such as `dig`, `named-compilezone` and `dnssec-verify`, plus `hg` and `flock` for the maintenance check. The checks report findings without changing zones or restarting BIND.
 
 The separate `certtool-summary.conf.example` requires `certtool-summary` v1.4 at `/usr/local/sbin/certtool-summary`. That tool is installed separately. The `mysql.conf.example` checks the MariaDB process name `mariadbd`. It does not execute a SQL query.
 

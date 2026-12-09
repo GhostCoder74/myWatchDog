@@ -53,7 +53,7 @@ FORCE_RESTART=0
 MODE=""           # "daily" / "weekly" / "monthly"
 MODE_SUFFIX=""    # computed from MODE: "", "_daily", ...
 
-NL='%0A'
+NL=$'\n'
 TESTMODE_STR="!!! TESTMODE !!!"
 
 SECRET_FILE="$STATE_DIR/myWatchDog.otp"
@@ -263,7 +263,7 @@ send_telegram() {
     local json_result
     json_result=$(curl -sS --connect-timeout 5 --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
         -d chat_id="${TELEGRAM_CHAT_ID}" \
-        --data-urlencode text="${FULLMSG//%0A/$'\n'}" \
+        --data-urlencode text="$FULLMSG" \
         -d parse_mode="HTML") || { log telegram-watchdog "Telegram transport failed"; return 1; }
 
     # parse success or error
@@ -390,7 +390,11 @@ perform_cmd() {
     local name="$1"; local tag="$2"; local prefix="$3"; shift 3
     local cmd="$*"
 
-    local jq_filter='if (has("message")) then .message else to_entries | map("<b>"+.key+"</b>: "+.value) | join("\n") end'
+    local jq_filter='
+        def display: gsub("%0[Aa]"; "\n") | gsub("%20"; " ");
+        if has("message") then .message | display
+        else to_entries | map("<b>" + .key + "</b>: " + (.value | display)) | join("\n")
+        end'
     local result
     local raw rc=0
     [[ -n "$cmd" ]] || { log "$tag" "No script configured"; return 1; }
@@ -426,7 +430,7 @@ perform_restart() {
     else
         log "$tag" "restart: $cmd"
         if timeout 120 bash -c "$cmd"; then
-            send_telegram "$prefix${MODE_SUFFIX}" "🔁 Neustartbefehl für $name erfolgreich; Dienstzustand separat prüfen."
+            send_telegram "$prefix${MODE_SUFFIX}" "🔁<pre>$name restarted</pre>$NL Dienstzustand separat prüfen."
         else
             send_telegram "$prefix${MODE_SUFFIX}" "❌ Neustartbefehl für $name fehlgeschlagen."
             return 1
